@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Real-time STT Tester</title>
+
+    <style>
+
+        body {
+            font-family: sans-serif;
+            max-width: 700px;
+            margin: 40px auto;
+            text-align: center;
+            background-color: #f4f4f9;
+        }
+
+        #status {
+            font-weight: bold;
+            margin: 20px;
+            font-size: 18px;
+        }
+
+        .controls {
+            margin: 20px;
+        }
+
+        #transcript-container {
+
+            border: 1px solid #ccc;
+            padding: 20px;
+            min-height: 200px;
+            background: white;
+            text-align: left;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+
+            overflow-y: auto;
+            max-height: 300px;
+        }
+
+        .chunk {
+
+            margin-bottom: 10px;
+            padding: 12px;
+            background: #f1f1f1;
+            border-radius: 6px;
+            line-height: 1.5;
+            font-size: 16px;
+        }
+
+        button {
+
+            padding: 10px 20px;
+            font-size: 16px;
+            cursor: pointer;
+            border-radius: 5px;
+            border: none;
+            margin: 5px;
+        }
+
+        #start-btn {
+            background-color: #4CAF50;
+            color: white;
+        }
+
+        #stop-btn {
+            background-color: #f44336;
+            color: white;
+        }
+
+        button:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+
+    </style>
+</head>
+
+<body>
+
+    <h1>Speech-to-Text Stream</h1>
+
+    <div id="status">
+        Status: Disconnected
+    </div>
+
+    <div class="controls">
+
+        <button id="start-btn">
+            Start Streaming
+        </button>
+
+        <button id="stop-btn" disabled>
+            Stop Streaming
+        </button>
+
+    </div>
+
+    <h3>Live Transcript</h3>
+
+    <div id="transcript-container"></div>
+
+    <script>
+
+        let socket;
+        let mediaRecorder;
+
+        let lastTranscript = "";
+
+        const startBtn =
+            document.getElementById('start-btn');
+
+        const stopBtn =
+            document.getElementById('stop-btn');
+
+        const statusDiv =
+            document.getElementById('status');
+
+        const transcriptContainer =
+            document.getElementById(
+                'transcript-container'
+            );
+
+        startBtn.onclick = async () => {
+
+            transcriptContainer.innerHTML = "";
+
+            lastTranscript = "";
+
+            // Request microphone access
+            const stream =
+                await navigator.mediaDevices.getUserMedia({
+                    audio: true
+                });
+
+            // Create websocket connection
+            socket = new WebSocket(
+                `ws://${window.location.host}/ws/stream`
+            );
+
+            socket.onopen = () => {
+
+                statusDiv.innerText =
+                    "Status: Listening...";
+
+                statusDiv.style.color = "green";
+
+                startBtn.disabled = true;
+
+                stopBtn.disabled = false;
+
+                // Create MediaRecorder
+                mediaRecorder = new MediaRecorder(
+                    stream,
+                    {
+                        mimeType: "audio/webm"
+                    }
+                );
+
+                // Send chunk every 5 seconds
+                mediaRecorder.ondataavailable = (
+                    event
+                ) => {
+
+                    if (
+                        event.data.size > 0 &&
+                        socket.readyState === WebSocket.OPEN
+                    ) {
+
+                        statusDiv.innerText =
+                            "Status: Transcribing...";
+
+                        socket.send(event.data);
+
+                        console.log(
+                            "Sent chunk:",
+                            event.data.size
+                        );
+                    }
+                };
+
+                mediaRecorder.start(5000);
+            };
+
+            socket.onmessage = (event) => {
+
+                const response =
+                    JSON.parse(event.data);
+
+                statusDiv.innerText =
+                    "Status: Listening...";
+
+                // Avoid duplicate transcript spam
+                if (
+                    response.text &&
+                    response.text !== lastTranscript
+                ) {
+
+                    lastTranscript =
+                        response.text;
+
+                    transcriptContainer.innerHTML = `
+                        <div class="chunk">
+                            ${response.text}
+                        </div>
+                    `;
+
+                    // Auto scroll
+                    transcriptContainer.scrollTop =
+                        transcriptContainer.scrollHeight;
+                }
+            };
+
+            socket.onclose = () => {
+
+                statusDiv.innerText =
+                    "Status: Disconnected";
+
+                statusDiv.style.color = "red";
+
+                startBtn.disabled = false;
+
+                stopBtn.disabled = true;
+
+                if (mediaRecorder) {
+                    mediaRecorder.stop();
+                }
+            };
+
+            socket.onerror = (error) => {
+
+                console.error(
+                    "WebSocket Error:",
+                    error
+                );
+
+                statusDiv.innerText =
+                    "Status: Connection Error";
+
+                statusDiv.style.color = "red";
+            };
+        };
+
+        stopBtn.onclick = () => {
+
+            if (socket) {
+                socket.close();
+            }
+
+            if (mediaRecorder) {
+                mediaRecorder.stop();
+            }
+        };
+
+    </script>
+
+</body>
+</html>
